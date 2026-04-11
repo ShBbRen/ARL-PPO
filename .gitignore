@@ -6,3 +6,5 @@
 __pycache__/
 *.out
 .codex
+logs/
+results/

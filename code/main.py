@@ -48,10 +48,22 @@ def parse_args():
         help="the surrogate clipping coefficient")
     parser.add_argument("--vf-coef", type=float, default=0.5,
         help="the value function loss coefficient")
+    parser.add_argument("--orthogonal-init", type=lambda x: bool(strtobool(x)), default=False, nargs="?", const=True,
+        help="use orthogonal initialization with layer-wise output scales")
+    parser.add_argument("--minibatch-update", type=lambda x: bool(strtobool(x)), default=False, nargs="?", const=True,
+        help="use minibatch updates")
+    parser.add_argument("--num-minibatches", type=int, default=4,
+        help="the number of minibatches when minibatch updates are enabled")
+    parser.add_argument("--grad-clip", type=lambda x: bool(strtobool(x)), default=False, nargs="?", const=True,
+        help="use global gradient clipping")
+    parser.add_argument("--max-grad-norm", type=float, default=0.5,
+        help="the maximum global gradient norm when gradient clipping is enabled")
 
 
     args = parser.parse_args()
     args.batch_size = int(args.num_envs * args.num_steps)
+    if args.minibatch_update:
+        assert args.batch_size % args.num_minibatches == 0, "batch_size must be divisible by num_minibatches"
     # fmt: on
     return args
 

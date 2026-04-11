@@ -75,7 +75,6 @@ class PPO(object):
         self.norm_adv = args.norm_adv
         self.num_minibatches = args.num_minibatches
         self.minibatch_size = args.minibatch_size
-        self.target_kl = args.target_kl
         self.grad_clip = args.grad_clip
         self.max_grad_norm = args.max_grad_norm
 
@@ -166,9 +165,6 @@ class PPO(object):
                 if self.grad_clip:
                     nn.utils.clip_grad_norm_(self.ac.parameters(), self.max_grad_norm)
                 self.optimizer.step()
-
-            if self.target_kl is not None and approx_kl > self.target_kl:
-                break
 
         y_pred, y_true = values.detach().cpu().numpy(), returns.detach().cpu().numpy()
         var_y = np.var(y_true)

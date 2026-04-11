@@ -50,8 +50,6 @@ def parse_args():
         help="the value function loss coefficient")
     parser.add_argument("--norm-adv", type=lambda x: bool(strtobool(x)), default=False, nargs="?", const=True,
         help="normalize advantages in each minibatch")
-    parser.add_argument("--target-kl", type=float, default=None,
-        help="the target KL divergence threshold")
     parser.add_argument("--orthogonal-init", type=lambda x: bool(strtobool(x)), default=False, nargs="?", const=True,
         help="use orthogonal initialization with layer-wise output scales")
     parser.add_argument("--num-minibatches", type=int, default=4,

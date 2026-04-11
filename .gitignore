@@ -1,0 +1,8 @@
+*.zip
+.vscode/
+.history/
+.idea/
+*.pdf
+__pycache__/
+*.out
+.codex

@@ -2,34 +2,14 @@
 
 set -euo pipefail
 
-if [ "$#" -lt 1 ]; then
-    echo "Usage: $0 GPU_ID [GPU_ID ...] [-- extra python args]"
-    echo "Example: $0 0 1 2"
-    echo "Example: $0 0 1 -- --total-timesteps 1000000 --seed 7"
-    exit 1
-fi
-
-gpu_ids=()
+gpu_ids=(0 1 2)
 extra_args=()
-parsing_gpus=true
 
 for arg in "$@"; do
-    if [ "$arg" = "--" ]; then
-        parsing_gpus=false
-        continue
-    fi
-
-    if $parsing_gpus; then
-        gpu_ids+=("$arg")
-    else
+    if [ "$arg" != "--" ]; then
         extra_args+=("$arg")
     fi
 done
-
-if [ "${#gpu_ids[@]}" -eq 0 ]; then
-    echo "At least one GPU id is required."
-    exit 1
-fi
 
 timestamp="$(date +%Y%m%d_%H%M%S)"
 

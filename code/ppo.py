@@ -72,15 +72,16 @@ class PPO(object):
         self.update_epochs = args.update_epochs
         self.clip_coef = args.clip_coef
         self.vf_coef = args.vf_coef
-        self.minibatch_update = args.minibatch_update
+        self.norm_adv = args.norm_adv
         self.num_minibatches = args.num_minibatches
-        self.minibatch_size = args.batch_size // args.num_minibatches
+        self.minibatch_size = args.minibatch_size
+        self.target_kl = args.target_kl
         self.grad_clip = args.grad_clip
         self.max_grad_norm = args.max_grad_norm
 
         self.args = args
         self.ac = ActorCritic(action_dim, orthogonal_init=args.orthogonal_init).to(device)
-        self.optimizer = optim.Adam(self.ac.parameters(), lr=args.lr)
+        self.optimizer = optim.Adam(self.ac.parameters(), lr=args.lr, eps=1e-5)
     
     def get_action_and_value(self, x):
         action, logprob, value = self.ac.get_action_and_value(x)
@@ -126,42 +127,38 @@ class PPO(object):
         v_loss = torch.tensor(0.0, device=device)
         old_approx_kl = torch.tensor(0.0, device=device)
         approx_kl = torch.tensor(0.0, device=device)
-        clipfrac = 0.0
+        clipfracs = []
         batch_size = obs.shape[0]
-        batch_indices = np.arange(batch_size)
+        b_inds = np.arange(batch_size)
 
         for _ in range(self.update_epochs):
-            if self.minibatch_update:
-                np.random.shuffle(batch_indices)
-                batch_slices = [
-                    batch_indices[start:start + self.minibatch_size]
-                    for start in range(0, batch_size, self.minibatch_size)
-                ]
-            else:
-                batch_slices = [slice(None)]
+            np.random.shuffle(b_inds)
+            for start in range(0, batch_size, self.minibatch_size):
+                end = start + self.minibatch_size
+                mb_inds = b_inds[start:end]
 
-            for batch_idx in batch_slices:
-                batch_obs = obs[batch_idx]
-                batch_actions = actions[batch_idx].long().view(-1)
-                batch_logprobs = logprobs[batch_idx]
-                batch_advantages = advantages[batch_idx]
-                batch_returns = returns[batch_idx]
-
-                _, newlogprob, newvalue = self.ac.get_action_and_value(batch_obs, batch_actions)
-                logratio = newlogprob - batch_logprobs
+                _, newlogprob, newvalue = self.ac.get_action_and_value(
+                    obs[mb_inds], actions[mb_inds].long().view(-1)
+                )
+                logratio = newlogprob - logprobs[mb_inds]
                 ratio = logratio.exp()
 
                 with torch.no_grad():
                     old_approx_kl = (-logratio).mean()
                     approx_kl = ((ratio - 1.0) - logratio).mean()
-                    clipfrac = ((ratio - 1.0).abs() > self.clip_coef).float().mean().item()
+                    clipfracs.append(((ratio - 1.0).abs() > self.clip_coef).float().mean().item())
 
-                pg_loss1 = -batch_advantages * ratio
-                pg_loss2 = -batch_advantages * torch.clamp(ratio, 1 - self.clip_coef, 1 + self.clip_coef)
+                mb_advantages = advantages[mb_inds]
+                if self.norm_adv:
+                    mb_advantages = (mb_advantages - mb_advantages.mean()) / (mb_advantages.std() + 1e-8)
+
+                pg_loss1 = -mb_advantages * ratio
+                pg_loss2 = -mb_advantages * torch.clamp(ratio, 1 - self.clip_coef, 1 + self.clip_coef)
                 pg_loss = torch.max(pg_loss1, pg_loss2).mean()
 
                 newvalue = newvalue.view(-1)
-                v_loss = 0.5 * F.mse_loss(newvalue, batch_returns)
+                v_loss = 0.5 * F.mse_loss(newvalue, returns[mb_inds])
+
                 loss = pg_loss + self.vf_coef * v_loss
 
                 self.optimizer.zero_grad()
@@ -169,6 +166,9 @@ class PPO(object):
                 if self.grad_clip:
                     nn.utils.clip_grad_norm_(self.ac.parameters(), self.max_grad_norm)
                 self.optimizer.step()
+
+            if self.target_kl is not None and approx_kl > self.target_kl:
+                break
 
         y_pred, y_true = values.detach().cpu().numpy(), returns.detach().cpu().numpy()
         var_y = np.var(y_true)
@@ -180,7 +180,7 @@ class PPO(object):
             "value_loss": v_loss.item(),
             "old_approx_kl": old_approx_kl.item(),
             "approx_kl": approx_kl.item(),
-            "clipfrac": clipfrac,
+            "clipfrac": float(np.mean(clipfracs)) if clipfracs else 0.0,
             "explained_variance": explained_var,
         }
         

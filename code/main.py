@@ -48,12 +48,14 @@ def parse_args():
         help="the surrogate clipping coefficient")
     parser.add_argument("--vf-coef", type=float, default=0.5,
         help="the value function loss coefficient")
+    parser.add_argument("--norm-adv", type=lambda x: bool(strtobool(x)), default=False, nargs="?", const=True,
+        help="normalize advantages in each minibatch")
+    parser.add_argument("--target-kl", type=float, default=None,
+        help="the target KL divergence threshold")
     parser.add_argument("--orthogonal-init", type=lambda x: bool(strtobool(x)), default=False, nargs="?", const=True,
         help="use orthogonal initialization with layer-wise output scales")
-    parser.add_argument("--minibatch-update", type=lambda x: bool(strtobool(x)), default=False, nargs="?", const=True,
-        help="use minibatch updates")
     parser.add_argument("--num-minibatches", type=int, default=4,
-        help="the number of minibatches when minibatch updates are enabled")
+        help="the number of minibatches for each PPO update")
     parser.add_argument("--grad-clip", type=lambda x: bool(strtobool(x)), default=False, nargs="?", const=True,
         help="use global gradient clipping")
     parser.add_argument("--max-grad-norm", type=float, default=0.5,
@@ -62,8 +64,8 @@ def parse_args():
 
     args = parser.parse_args()
     args.batch_size = int(args.num_envs * args.num_steps)
-    if args.minibatch_update:
-        assert args.batch_size % args.num_minibatches == 0, "batch_size must be divisible by num_minibatches"
+    assert args.batch_size % args.num_minibatches == 0, "batch_size must be divisible by num_minibatches"
+    args.minibatch_size = args.batch_size // args.num_minibatches
     # fmt: on
     return args
 

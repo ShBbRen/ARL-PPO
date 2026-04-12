@@ -8,7 +8,7 @@ import numpy as np
 from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
 
 
-RUN_NAME_PATTERN = re.compile(r"^(?P<group>.+?)_seed(?P<seed>\d+)_")
+RUN_NAME_PATTERN = re.compile(r"^(?P<group>.+?)_seed(?P<seed>\d+)(?:_|$)")
 
 
 def parse_args():

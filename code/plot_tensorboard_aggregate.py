@@ -51,6 +51,25 @@ def parse_args():
         action="store_true",
         help="draw standard deviation shading",
     )
+    parser.add_argument(
+        "--title",
+        type=str,
+        default="Average Episodic Return",
+        help="plot title",
+    )
+    parser.add_argument(
+        "--ylabel",
+        type=str,
+        default="Average Episodic Return",
+        help="y-axis label",
+    )
+    parser.add_argument(
+        "--legend-style",
+        type=str,
+        choices=["plain", "sensitivity", "ablation"],
+        default="plain",
+        help="legend label formatting style",
+    )
     return parser.parse_args()
 
 
@@ -165,6 +184,28 @@ def smooth_series(values, smooth):
     return smoothed
 
 
+def format_legend_label(group_name, legend_style):
+    if legend_style == "sensitivity":
+        if "_" in group_name:
+            param_name, value = group_name.rsplit("_", 1)
+            return f"{param_name}={value}"
+    if legend_style == "ablation":
+        if group_name == "baseline":
+            return "Baseline"
+        if group_name == "all_three":
+            return "All Three"
+        ablation_name_map = {
+            "orthogonal_init": "Orthogonal Init",
+            "norm_adv": "Normalize Advantage",
+            "grad_clip": "Gradient Clip",
+            "orthogonal_init_norm_adv": "Orthogonal Init + Normalize Advantage",
+            "orthogonal_init_grad_clip": "Orthogonal Init + Gradient Clip",
+            "norm_adv_grad_clip": "Normalize Advantage + Gradient Clip",
+        }
+        return ablation_name_map.get(group_name, group_name)
+    return group_name
+
+
 def main():
     args = parse_args()
     event_dirs = find_event_dirs(args.logdir)
@@ -191,12 +232,15 @@ def main():
         }
         if not grouped_series:
             raise SystemExit("None of the requested groups were found in the logs.")
+        group_order = [group_name for group_name in args.groups if group_name in grouped_series]
+    else:
+        group_order = sorted(grouped_series)
 
     os.makedirs(os.path.dirname(args.output), exist_ok=True)
     plt.figure(figsize=(10, 6))
 
     plotted_any = False
-    for group_name in sorted(grouped_series):
+    for group_name in group_order:
         completed_series = filter_completed_runs(grouped_series[group_name])
         if not completed_series:
             print(
@@ -213,7 +257,8 @@ def main():
 
         steps, means, stds, num_runs = aggregated
         means = smooth_series(means, args.smooth)
-        plt.plot(steps, means, label=f"{group_name} (n={num_runs})", linewidth=2)
+        label = format_legend_label(group_name, args.legend_style)
+        plt.plot(steps, means, label=label, linewidth=2)
         if args.show_std:
             plt.fill_between(steps, means - stds, means + stds, alpha=0.2)
         plotted_any = True
@@ -224,8 +269,8 @@ def main():
         )
 
     plt.xlabel("Environment Steps")
-    plt.ylabel(args.tag)
-    plt.title(f"Aggregated TensorBoard Scalar: {args.tag} (smooth={args.smooth})")
+    plt.ylabel(args.ylabel)
+    plt.title(args.title)
     plt.grid(True, alpha=0.3)
     plt.legend()
     plt.tight_layout()

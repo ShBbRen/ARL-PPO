@@ -43,9 +43,15 @@ run_plot() {
 }
 
 run_plot "ablation_single_and_all" \
+    --title "Baseline with 3 Tricks" \
+    --ylabel "Average Episodic Return" \
+    --legend-style ablation \
     --groups baseline orthogonal_init norm_adv grad_clip all_three
 
 run_plot "ablation_pairwise_and_all" \
+    --title "Ablation Study on 3 Tricks" \
+    --ylabel "Average Episodic Return" \
+    --legend-style ablation \
     --groups orthogonal_init_norm_adv orthogonal_init_grad_clip norm_adv_grad_clip all_three
 
 echo "All ablation plots are under ${plot_dir}/"

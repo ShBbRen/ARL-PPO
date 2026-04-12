@@ -44,12 +44,21 @@ run_plot() {
 }
 
 run_plot "lr" "sensitivity_lr" \
+    --title "Sensitivity Analysis: Learning Rate" \
+    --ylabel "Average Episodic Return" \
+    --legend-style sensitivity \
     --groups lr_0.0001 lr_0.00025 lr_0.0005
 
 run_plot "clip_coef" "sensitivity_clip_coef" \
+    --title "Sensitivity Analysis: Clip Coef" \
+    --ylabel "Average Episodic Return" \
+    --legend-style sensitivity \
     --groups clip_coef_0.05 clip_coef_0.1 clip_coef_0.2
 
 run_plot "gae_lambda" "sensitivity_gae_lambda" \
+    --title "Sensitivity Analysis: GAE Lambda" \
+    --ylabel "Average Episodic Return" \
+    --legend-style sensitivity \
     --groups gae_lambda_0.9 gae_lambda_0.95 gae_lambda_0.99
 
 echo "All sensitivity plots are under ${plot_dir}/"

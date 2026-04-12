@@ -16,6 +16,12 @@ def parse_args():
     parser.add_argument("--logdir", type=str, default="results", help="TensorBoard log root")
     parser.add_argument("--tag", type=str, default="avg_episodic_return", help="scalar tag to aggregate")
     parser.add_argument(
+        "--completion-tag",
+        type=str,
+        default="FPS",
+        help="scalar tag used to decide whether a run has finished",
+    )
+    parser.add_argument(
         "--output",
         type=str,
         default="plots/avg_episodic_return_aggregate.png",
@@ -33,12 +39,24 @@ def parse_args():
         default=0.6,
         help="TensorBoard-style smoothing coefficient in [0, 1). 0 disables smoothing.",
     )
+    parser.add_argument(
+        "--groups",
+        type=str,
+        nargs="+",
+        default=None,
+        help="optional list of experiment groups to plot",
+    )
+    parser.add_argument(
+        "--show-std",
+        action="store_true",
+        help="draw standard deviation shading",
+    )
     return parser.parse_args()
 
 
 def find_event_dirs(logdir):
     event_dirs = []
-    for root, _, files in os.walk(logdir):
+    for root, _, files in os.walk(logdir, followlinks=True):
         if any(name.startswith("events.out.tfevents") for name in files):
             event_dirs.append(root)
     return sorted(event_dirs)
@@ -58,6 +76,18 @@ def load_scalar_series(event_dir, tag):
     return steps, values
 
 
+def load_completion_step(event_dir, completion_tag):
+    accumulator = EventAccumulator(event_dir, size_guidance={"scalars": 0})
+    accumulator.Reload()
+    tags = accumulator.Tags().get("scalars", [])
+    if completion_tag not in tags:
+        return None
+    events = accumulator.Scalars(completion_tag)
+    if not events:
+        return None
+    return int(events[-1].step)
+
+
 def extract_group_name(run_dirname):
     match = RUN_NAME_PATTERN.match(run_dirname)
     if match:
@@ -66,41 +96,63 @@ def extract_group_name(run_dirname):
 
 
 def aggregate_group(series_list, min_points):
-    all_steps = sorted({int(step) for steps, _ in series_list for step in steps})
-    kept_steps = []
-    means = []
-    stds = []
-    counts = []
-
-    for step in all_steps:
-        values_at_step = []
-        for steps, values in series_list:
-            matches = np.where(steps == step)[0]
-            if matches.size > 0:
-                values_at_step.append(values[matches[0]])
-        if len(values_at_step) < min_points:
-            continue
-        kept_steps.append(step)
-        means.append(float(np.mean(values_at_step)))
-        stds.append(float(np.std(values_at_step)))
-        counts.append(len(values_at_step))
-
-    if not kept_steps:
+    valid_series = [(steps, values) for steps, values in series_list if len(steps) > 0]
+    if not valid_series:
+        return None
+    if len(valid_series) < min_points:
         return None
 
+    start_step = max(int(steps[0]) for steps, _ in valid_series)
+    end_step = min(int(steps[-1]) for steps, _ in valid_series)
+    if start_step > end_step:
+        return None
+
+    reference_steps = sorted(
+        {
+            int(step)
+            for steps, _ in valid_series
+            for step in steps
+            if start_step <= int(step) <= end_step
+        }
+    )
+    if not reference_steps:
+        return None
+
+    aligned_values = []
+    for steps, values in valid_series:
+        chosen_values = []
+        for ref_step in reference_steps:
+            insert_pos = np.searchsorted(steps, ref_step)
+            candidate_indices = []
+            if insert_pos > 0:
+                candidate_indices.append(insert_pos - 1)
+            if insert_pos < len(steps):
+                candidate_indices.append(insert_pos)
+            if not candidate_indices:
+                continue
+            best_idx = min(candidate_indices, key=lambda idx: abs(int(steps[idx]) - ref_step))
+            chosen_values.append(values[best_idx])
+        aligned_values.append(chosen_values)
+
+    aligned_values = np.array(aligned_values, dtype=np.float64)
+
     return (
-        np.array(kept_steps, dtype=np.int64),
-        np.array(means, dtype=np.float64),
-        np.array(stds, dtype=np.float64),
-        np.array(counts, dtype=np.int64),
+        np.array(reference_steps, dtype=np.int64),
+        np.mean(aligned_values, axis=0),
+        np.std(aligned_values, axis=0),
+        len(valid_series),
     )
 
 def filter_completed_runs(series_list):
-    last_steps = [int(steps[-1]) for steps, _ in series_list if len(steps) > 0]
-    if not last_steps:
+    completion_steps = [completion_step for _, _, completion_step in series_list if completion_step is not None]
+    if not completion_steps:
         return []
-    max_last = max(last_steps)
-    return [(steps, values) for steps, values in series_list if len(steps) > 0 and int(steps[-1]) == max_last]
+    max_completion_step = max(completion_steps)
+    return [
+        (steps, values)
+        for steps, values, completion_step in series_list
+        if len(steps) > 0 and completion_step == max_completion_step
+    ]
 
 def smooth_series(values, smooth):
     if smooth <= 0:
@@ -123,11 +175,22 @@ def main():
         series = load_scalar_series(event_dir, args.tag)
         if series is None:
             continue
+        completion_step = load_completion_step(event_dir, args.completion_tag)
         group_name = extract_group_name(run_name)
-        grouped_series[group_name].append(series)
+        grouped_series[group_name].append((series[0], series[1], completion_step))
 
     if not grouped_series:
         raise SystemExit(f"No runs with scalar tag '{args.tag}' were found under '{args.logdir}'.")
+
+    if args.groups is not None:
+        requested_groups = set(args.groups)
+        grouped_series = {
+            group_name: series_list
+            for group_name, series_list in grouped_series.items()
+            if group_name in requested_groups
+        }
+        if not grouped_series:
+            raise SystemExit("None of the requested groups were found in the logs.")
 
     os.makedirs(os.path.dirname(args.output), exist_ok=True)
     plt.figure(figsize=(10, 6))
@@ -136,7 +199,9 @@ def main():
     for group_name in sorted(grouped_series):
         completed_series = filter_completed_runs(grouped_series[group_name])
         if not completed_series:
-            print(f"Skip {group_name}: no completed runs found.")
+            print(
+                f"Skip {group_name}: no completed runs found for completion tag '{args.completion_tag}'."
+            )
             continue
 
         aggregated = aggregate_group(completed_series, args.min_points)
@@ -146,10 +211,11 @@ def main():
             )
             continue
 
-        steps, means, stds, counts = aggregated
+        steps, means, stds, num_runs = aggregated
         means = smooth_series(means, args.smooth)
-        plt.plot(steps, means, label=f"{group_name} (n={counts.max()})", linewidth=2)
-        plt.fill_between(steps, means - stds, means + stds, alpha=0.2)
+        plt.plot(steps, means, label=f"{group_name} (n={num_runs})", linewidth=2)
+        if args.show_std:
+            plt.fill_between(steps, means - stds, means + stds, alpha=0.2)
         plotted_any = True
 
     if not plotted_any:

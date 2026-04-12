@@ -21,6 +21,8 @@ def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument("--name", type=str, default="ppo",
         help="the name of this experiment")
+    parser.add_argument("--results-dir", type=str, default="results",
+        help="directory used to store tensorboard runs")
     parser.add_argument("--lr", type=float, default=2.5e-4,
         help="the learning rate of the optimizer")
     parser.add_argument("--seed", type=int, default=1,
@@ -72,7 +74,8 @@ if __name__ == "__main__":
     args = parse_args()
     unique_token = "{}_seed{}_{}".format(args.name, args.seed, datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S"))
 
-    writer = SummaryWriter(f"results/{unique_token}")
+    os.makedirs(args.results_dir, exist_ok=True)
+    writer = SummaryWriter(os.path.join(args.results_dir, unique_token))
     writer.add_text(
         "hyperparameters",
         "|param|value|\n|-|-|\n%s" % ("\n".join([f"|{key}|{value}|" for key, value in vars(args).items()])),
